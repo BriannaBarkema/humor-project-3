@@ -62,6 +62,27 @@ function bigint(v: FormDataEntryValue | null, field: string) {
   return n;
 }
 
+async function ensureUniqueFlavorSlug(admin: any, preferredSlug: string) {
+  const base = preferredSlug.trim();
+
+  const { data, error } = await admin
+    .from("humor_flavors")
+    .select("slug");
+
+  if (error) throw new Error(error.message);
+
+  const existing = new Set((data ?? []).map((row: any) => String(row.slug)));
+
+  if (!existing.has(base)) return base;
+
+  let suffix = 2;
+  while (existing.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+
+  return `${base}-${suffix}`;
+}
+
 /** HUMOR FLAVORS */
 export async function createFlavor(fd: FormData) {
   const user = await requireAdmin();
@@ -84,6 +105,86 @@ export async function createFlavor(fd: FormData) {
 
   const newId = Number(data.id);
   redirect(`/dashboard?flavorId=${newId}`);
+}
+
+export async function duplicateFlavor(fd: FormData) {
+  const user = await requireAdmin();
+  const admin = createAdminClient();
+
+  const sourceFlavorId = bigint(fd.get("source_flavor_id"), "source_flavor_id");
+  const requestedSlug = reqText(fd.get("slug"), "slug");
+  const requestedDescription = optText(fd.get("description"));
+
+  const { data: sourceFlavor, error: sourceFlavorError } = await admin
+    .from("humor_flavors")
+    .select("id,description")
+    .eq("id", sourceFlavorId)
+    .single();
+
+  if (sourceFlavorError) throw new Error(sourceFlavorError.message);
+
+  const { data: sourceSteps, error: sourceStepsError } = await admin
+    .from("humor_flavor_steps")
+    .select(
+      [
+        "order_by",
+        "llm_input_type_id",
+        "llm_output_type_id",
+        "llm_model_id",
+        "humor_flavor_step_type_id",
+        "llm_temperature",
+        "llm_system_prompt",
+        "llm_user_prompt",
+        "description",
+      ].join(",")
+    )
+    .eq("humor_flavor_id", sourceFlavorId)
+    .order("order_by", { ascending: true });
+
+  if (sourceStepsError) throw new Error(sourceStepsError.message);
+
+  const slug = await ensureUniqueFlavorSlug(admin, requestedSlug);
+
+  const { data: newFlavor, error: insertFlavorError } = await admin
+    .from("humor_flavors")
+    .insert({
+      slug,
+      description: requestedDescription ?? sourceFlavor.description ?? null,
+      created_by_user_id: user.id,
+    })
+    .select("id")
+    .single();
+
+  if (insertFlavorError) throw new Error(insertFlavorError.message);
+
+  const newFlavorId = Number(newFlavor.id);
+
+  const stepRows = (sourceSteps ?? []).map((step: any) => ({
+    humor_flavor_id: newFlavorId,
+    order_by: step.order_by,
+    llm_input_type_id: step.llm_input_type_id,
+    llm_output_type_id: step.llm_output_type_id,
+    llm_model_id: step.llm_model_id,
+    humor_flavor_step_type_id: step.humor_flavor_step_type_id,
+    llm_temperature: step.llm_temperature,
+    llm_system_prompt: step.llm_system_prompt,
+    llm_user_prompt: step.llm_user_prompt,
+    description: step.description,
+    created_by_user_id: user.id,
+  }));
+
+  if (stepRows.length > 0) {
+    const { error: insertStepsError } = await admin
+      .from("humor_flavor_steps")
+      .insert(stepRows);
+
+    if (insertStepsError) {
+      await admin.from("humor_flavors").delete().eq("id", newFlavorId);
+      throw new Error(insertStepsError.message);
+    }
+  }
+
+  redirect(`/dashboard?flavorId=${newFlavorId}`);
 }
 
 export async function updateFlavor(fd: FormData) {

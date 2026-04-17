@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   createFlavor,
   updateFlavor,
+  duplicateFlavor,
   deleteFlavor,
   createStep,
   updateStep,
@@ -51,6 +52,20 @@ type ModelRow = {
   llm_provider_id: number;
   provider_model_id: string;
 };
+
+function suggestDuplicateSlug(existingSlugs: string[], sourceSlug: string) {
+  const existing = new Set(existingSlugs);
+  const base = `${sourceSlug}-copy`;
+
+  if (!existing.has(base)) return base;
+
+  let suffix = 2;
+  while (existing.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+
+  return `${base}-${suffix}`;
+}
 
 export default function DashboardClient(props: {
   initialFlavors: Flavor[];
@@ -101,6 +116,15 @@ export default function DashboardClient(props: {
     if (!selectedFlavorId) return null;
     return initialFlavors.find((f) => Number(f.id) === Number(selectedFlavorId)) ?? null;
   }, [initialFlavors, selectedFlavorId]);
+
+  const suggestedDuplicateSlug = useMemo(() => {
+    if (!selectedFlavor) return "";
+
+    return suggestDuplicateSlug(
+      (initialFlavors ?? []).map((flavor) => flavor.slug),
+      selectedFlavor.slug
+    );
+  }, [initialFlavors, selectedFlavor]);
 
   const stepsForSelected = useMemo(() => {
     if (!selectedFlavorId) return [];
@@ -192,6 +216,36 @@ export default function DashboardClient(props: {
               Create
             </button>
           </form>
+        </div>
+
+        <div style={styles.card}>
+          <div style={{ fontWeight: 900, marginBottom: 10 }}>Duplicate selected flavor</div>
+
+          {!selectedFlavor ? (
+            <div style={{ opacity: 0.75 }}>Pick a flavor to duplicate it with all of its steps.</div>
+          ) : (
+            <form action={duplicateFlavor} style={styles.formGrid2}>
+              <input type="hidden" name="source_flavor_id" value={selectedFlavor.id} />
+              <input
+                name="slug"
+                defaultValue={suggestedDuplicateSlug}
+                placeholder="new slug (unique)"
+                style={styles.input}
+              />
+              <input
+                name="description"
+                defaultValue={selectedFlavor.description ?? ""}
+                placeholder="description (optional)"
+                style={styles.input}
+              />
+              <div style={styles.subtle}>
+                Copies <span style={styles.mono}>{selectedFlavor.slug}</span> and all related steps into a new flavor.
+              </div>
+              <button type="submit" style={styles.btnPrimary}>
+                Duplicate flavor + steps
+              </button>
+            </form>
+          )}
         </div>
 
         <div style={styles.card}>
